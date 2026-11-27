@@ -38,7 +38,7 @@ The full list, including Vim mode, is in **Help ▸ Keyboard Shortcuts** (⌃⌘
 
 | Action | Keys |
 |---|---|
-| Open folder / Open quickly | ⌘O / ⌘P |
+| Open folder or files / New file / Open quickly | ⌘O / ⌥⌘N / ⌘P |
 | Go to symbol / Go to line | ⇧⌘O / ⌘L |
 | Jump to definition | ⌃⌘J or ⌘-click |
 | Show completions | ⌥⎋ (also opens automatically) |
@@ -73,6 +73,13 @@ Build ▸ Build on Save and Build ▸ Allow Shell Escape are remembered per proj
 Commands are checked against TeX primitives, everything defined by the document class and the
 loaded packages (found with `kpsewhich`), and macros defined in the project. If a package defines
 something in a way the scanner misses, right-click the command → **Ignore Command**.
+
+## Single files
+
+Open a lone `.tex` file with ⌘O, Finder's Open With, or by dropping it on the window or Dock icon. It
+opens without scanning its folder (only files next to it are indexed, so `\input`, macros and a `.bib`
+alongside still work). **Open Folder as Project** in the sidebar switches to the full project view.
+Files inside an open project open as tabs in that project's window.
 
 ## Editing extras
 

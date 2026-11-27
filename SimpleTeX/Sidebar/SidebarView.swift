@@ -34,11 +34,22 @@ struct SidebarView: View {
 
     private var fileList: some View {
         List(selection: $selection) {
-            Section("Project", isExpanded: $filesExpanded) {
+            Section(isExpanded: $filesExpanded) {
+                if workspace.isSingleFileMode {
+                    Button {
+                        workspace.promoteToProject()
+                    } label: {
+                        Label("Open Folder as Project", systemImage: "folder.badge.plus")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Show and index the whole folder: file tree, project search, cross-file references")
+                }
                 OutlineGroup(workspace.fileTree, children: \.children) { node in
                     FileRow(node: node)
                         .tag(node.isDirectory ? nil : SidebarItem.file(node.url))
                 }
+            } header: {
+                Text(workspace.isSingleFileMode ? "Open Files" : "Project")
             }
 
             Section("Outline", isExpanded: $outlineExpanded) {
@@ -99,6 +110,11 @@ private struct FileRow: View {
                 Button("Set as Main File") { workspace.setMainFile(node.url) }
             }
             Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([node.url]) }
+            if !workspace.isSingleFileMode {
+                Button("New File Here…") {
+                    workspace.createFile(in: node.isDirectory ? node.url : node.url.deletingLastPathComponent())
+                }
+            }
             Divider()
             Button("Refresh") { workspace.reloadFileTree() }
         }

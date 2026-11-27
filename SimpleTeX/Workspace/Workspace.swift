@@ -40,6 +40,10 @@ struct ProjectSettings: Codable, Equatable {
 final class Workspace {
     // Project
     private(set) var rootURL: URL?
+    /// True when the window holds loose files instead of a project folder. `rootURL` is then the
+    /// folder of the first file (for relative paths, builds and the terminal), but it isn't scanned.
+    private(set) var isSingleFileMode = false
+    private(set) var standaloneFiles: [URL] = []
     private(set) var fileTree: [FileNode] = []
     private(set) var mainFileURL: URL?
     private(set) var outline: [OutlineItem] = []
@@ -79,15 +83,28 @@ final class Workspace {
     }
 
     var windowTitle: String {
-        rootURL?.lastPathComponent ?? "SimpleTeX"
+        if isSingleFileMode { return activeDocument?.name ?? standaloneFiles.first?.lastPathComponent ?? "SimpleTeX" }
+        return rootURL?.lastPathComponent ?? "SimpleTeX"
     }
 
-    /// Shown under the title: the file being edited.
+    /// Shown under the title: the file being edited (or, for loose files, its folder).
     var windowSubtitle: String {
         guard let doc = activeDocument else { return "" }
-        var parts = [relativePath(doc.url)]
+        var parts = [isSingleFileMode ? Self.abbreviated(doc.url.deletingLastPathComponent()) : relativePath(doc.url)]
         if doc.isDirty { parts.append("Edited") }
         return parts.joined(separator: " — ")
+    }
+
+    static func abbreviated(_ url: URL) -> String {
+        (url.path as NSString).abbreviatingWithTildeInPath
+    }
+
+    /// Whether this window should take `url` as a tab rather than send it to another window.
+    func owns(_ url: URL) -> Bool {
+        if document(for: url) != nil { return true }
+        guard let rootURL else { return false }
+        if isSingleFileMode { return url.deletingLastPathComponent().isSameFile(as: rootURL) }
+        return url.canonicalPath.hasPrefix(rootURL.canonicalPath + "/")
     }
 
     var hasUnsavedChanges: Bool { documents.contains(where: \.isDirty) }
@@ -132,24 +149,115 @@ final class Workspace {
 
     // MARK: - Opening
 
+    /// File ▸ Open: a project folder or individual files.
     func presentOpenPanel() {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = true
         panel.prompt = "Open"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        openFolder(url)
+        panel.message = "Choose a project folder, or one or more files"
+        guard panel.runModal() == .OK else { return }
+        WorkspaceRegistry.open(panel.urls, from: self)
     }
 
-    func openFolder(_ url: URL) {
+    /// File ▸ New File: creates a .tex file from a small template and opens it.
+    func presentNewFilePanel() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "untitled.tex"
+        panel.allowedContentTypes = [.init(filenameExtension: "tex")!]
+        if let rootURL { panel.directoryURL = rootURL }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let template = [
+            "\\documentclass{article}", "\\usepackage{amsmath}", "", "\\begin{document}", "", "", "\\end{document}", "",
+        ].joined(separator: "\n")
+        do {
+            try template.write(to: url, atomically: true, encoding: .utf8)
+        } catch {
+            presentError("Could not create \(url.lastPathComponent)", error)
+            return
+        }
+        WorkspaceRegistry.open(url, line: 5, from: self)
+    }
+
+    /// Creates an empty file inside the project (sidebar ▸ New File Here…).
+    func createFile(in folder: URL) {
+        let alert = NSAlert()
+        alert.messageText = "New File in “\(folder.lastPathComponent)”"
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        field.stringValue = "untitled.tex"
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Create")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        var name = field.stringValue.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty, !name.contains("/") else { return }
+        if (name as NSString).pathExtension.isEmpty { name += ".tex" }
+        let url = folder.appendingPathComponent(name)
+        guard !FileManager.default.fileExists(atPath: url.path) else {
+            presentError("Could not create \(name)", CocoaError(.fileWriteFileExists))
+            return
+        }
+        do {
+            try "".write(to: url, atomically: true, encoding: .utf8)
+        } catch {
+            presentError("Could not create \(name)", error)
+            return
+        }
+        reloadFileTree()
+        open(url)
+    }
+
+    /// Opens loose files in this window without treating their folder as a project.
+    func openFile(_ url: URL, line: Int? = nil) {
         guard confirmClose() else { return }
+        resetForNewContent()
+        let folder = url.deletingLastPathComponent()
+        rootURL = folder
+        isSingleFileMode = true
+        standaloneFiles = [url]
+        settings = Self.loadSettings(for: url)
+        RecentFolders.add(url)
+        open(url, line: line)
+        if let doc = document(for: url), url.pathExtension.lowercased() == "tex" {
+            mainFileURL = MagicComments.root(in: doc.editor.text, relativeTo: url) ?? url
+        }
+        reloadFileTree()
+        refreshOutline()
+        index.scan(root: folder, openText: [:], recursive: false)
+        terminal.restart(in: folder)
+        updateWordCount()
+        watcher = FileWatcher(folder: folder) { [weak self] paths in self?.filesChanged(paths) }
+    }
+
+    /// Turns a loose-file window into a project window for the folder (keeping open tabs).
+    func promoteToProject() {
+        guard isSingleFileMode, let first = standaloneFiles.first else { return }
+        let target = MainFileDetector.projectFolder(containing: first)
+        let openURLs = documents.map(\.url)
+        let active = activeDocument?.url
+        guard confirmClose() else { return }
+        openFolder(target, confirm: false)
+        for url in openURLs where document(for: url) == nil { open(url) }
+        if let active { open(active) }
+    }
+
+    private func resetForNewContent() {
         documents.removeAll()
         activeDocumentID = nil
         issues = []
         log = ""
         buildState = .idle
         wordCount = nil
+        isSingleFileMode = false
+        standaloneFiles = []
+        mainFileURL = nil
+    }
+
+    func openFolder(_ url: URL, confirm: Bool = true) {
+        guard !confirm || confirmClose() else { return }
+        resetForNewContent()
 
         rootURL = url
         settings = Self.loadSettings(for: url)
@@ -171,7 +279,13 @@ final class Workspace {
 
     func reloadFileTree() {
         guard let rootURL else { return }
-        fileTree = FileNode.scan(rootURL)
+        if isSingleFileMode {
+            fileTree = standaloneFiles
+                .filter { FileManager.default.fileExists(atPath: $0.path) }
+                .map { FileNode(url: $0, isDirectory: false, children: nil) }
+        } else {
+            fileTree = FileNode.scan(rootURL)
+        }
     }
 
     /// Opens `url` in a tab (or switches to it) and optionally moves the cursor to a 1-based line.
@@ -193,6 +307,10 @@ final class Workspace {
             doc.editor.services = self
             doc.editor.markers = markers(for: url)
             documents.append(doc)
+            if isSingleFileMode, !standaloneFiles.contains(where: { $0.isSameFile(as: url) }) {
+                standaloneFiles.append(url)
+                reloadFileTree()
+            }
             offerRecovery(for: doc)
         }
         activeDocumentID = doc.id
@@ -240,6 +358,8 @@ final class Workspace {
         for path in paths {
             let url = URL(fileURLWithPath: path)
             if FileTypes.isAuxiliary(url) || path.contains("/.") { continue }
+            // Loose files: ignore everything except the folder's own files.
+            if isSingleFileMode, let rootURL, !url.deletingLastPathComponent().isSameFile(as: rootURL) { continue }
             structureChanged = true
             if let doc = document(for: url) {
                 doc.checkForExternalChange()

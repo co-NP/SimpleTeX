@@ -20,7 +20,9 @@ nonisolated enum ShortcutCatalog {
 
     static let standard: [Section] = [
         s("Files & Project", [
-            ("⌘O", "Open folder"),
+            ("⌘O", "Open a project folder or files"),
+            ("⌥⌘N", "New .tex file"),
+            ("Drop on window or Dock", "Open files or folders"),
             ("⌘P", "Open quickly (fuzzy file search)"),
             ("⌘S", "Save"),
             ("⌥⌘S", "Save all"),

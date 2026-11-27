@@ -10,7 +10,10 @@ struct AppCommands: Commands {
 
     var body: some Commands {
         CommandGroup(after: .newItem) {
-            Button("Open Folder…") { workspace?.presentOpenPanel() }
+            Button("New File…") { workspace?.presentNewFilePanel() }
+                .keyboardShortcut("n", modifiers: [.command, .option])
+                .disabled(workspace == nil)
+            Button("Open…") { workspace?.presentOpenPanel() }
                 .keyboardShortcut("o")
                 .disabled(workspace == nil)
             Button("Open Quickly…") { workspace?.quickPicker = .files }

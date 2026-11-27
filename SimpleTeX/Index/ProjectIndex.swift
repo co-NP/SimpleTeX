@@ -42,7 +42,9 @@ final class ProjectIndex {
     // MARK: - Scanning
 
     /// Scans every source file under `root`. `openText` supplies unsaved buffer contents.
-    func scan(root: URL, openText: [URL: String]) {
+    /// `recursive: false` indexes only the folder's own files (used for loose files, so opening
+    /// ~/Downloads/paper.tex doesn't scan all of Downloads).
+    func scan(root: URL, openText: [URL: String], recursive: Bool = true) {
         self.root = root
         scanGeneration += 1
         let generation = scanGeneration
@@ -51,7 +53,7 @@ final class ProjectIndex {
 
         Task {
             let parsed = await Task.detached(priority: .utility) {
-                Self.parseTree(at: root, buffers: buffers)
+                Self.parseTree(at: root, buffers: buffers, recursive: recursive)
             }.value
             guard generation == scanGeneration else { return }
             files = parsed.symbols
@@ -158,14 +160,24 @@ final class ProjectIndex {
         url.pathExtension.lowercased() == "bib" ? SymbolParser.parseBib(text, file: url) : SymbolParser.parseTeX(text, file: url)
     }
 
-    nonisolated private static func parseTree(at root: URL, buffers: [String: String])
+    nonisolated private static func parseTree(at root: URL, buffers: [String: String], recursive: Bool)
         -> (symbols: [String: FileSymbols], urls: [String: URL]) {
         var symbols: [String: FileSymbols] = [:]
         var urls: [String: URL] = [:]
-        let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil,
-                                                        options: [.skipsHiddenFiles, .skipsPackageDescendants])
+        var files: [URL] = []
+        if recursive {
+            let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil,
+                                                            options: [.skipsHiddenFiles, .skipsPackageDescendants])
+            while let url = enumerator?.nextObject() as? URL {
+                if indexedExtensions.contains(url.pathExtension.lowercased()) { files.append(url) }
+                if files.count >= 3000 { break }
+            }
+        } else {
+            files = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil,
+                                                                  options: [.skipsHiddenFiles])) ?? []
+        }
         var count = 0
-        while let url = enumerator?.nextObject() as? URL, count < 3000 {
+        for url in files where count < 3000 {
             guard indexedExtensions.contains(url.pathExtension.lowercased()) else { continue }
             count += 1
             let key = url.canonicalPath

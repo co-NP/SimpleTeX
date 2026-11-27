@@ -71,7 +71,7 @@ nonisolated extension URL {
     }
 }
 
-/// Recently opened project folders, shown on the welcome screen.
+/// Recently opened project folders and files, shown on the welcome screen.
 enum RecentFolders {
     private static let key = "recentFolders"
 
@@ -82,6 +82,9 @@ enum RecentFolders {
     }
 
     static func add(_ url: URL) {
+        // Tests run inside the app; keep their temporary folders out of the user's list.
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil,
+              ProcessInfo.processInfo.environment["XCTestBundlePath"] == nil else { return }
         var paths = UserDefaults.standard.stringArray(forKey: key) ?? []
         paths.removeAll { $0 == url.path }
         paths.insert(url.path, at: 0)

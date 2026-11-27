@@ -44,9 +44,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func installURLHandler() {
-        NSAppleEventManager.shared().setEventHandler(
+        let manager = NSAppleEventManager.shared()
+        manager.setEventHandler(
             self, andSelector: #selector(handleURLEvent(_:withReplyEvent:)),
             forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
+        // Files from Finder (Open With, double-click) and drops on the Dock icon.
+        manager.setEventHandler(
+            self, andSelector: #selector(handleOpenDocuments(_:withReplyEvent:)),
+            forEventClass: AEEventClass(kCoreEventClass), andEventID: AEEventID(kAEOpenDocuments))
+    }
+
+    @objc private func handleOpenDocuments(_ event: NSAppleEventDescriptor, withReplyEvent reply: NSAppleEventDescriptor) {
+        guard let list = event.paramDescriptor(forKeyword: keyDirectObject) else { return }
+        var urls: [URL] = []
+        if list.numberOfItems > 0 {
+            for i in 1...list.numberOfItems {
+                if let url = list.atIndex(i)?.fileURLValue { urls.append(url) }
+            }
+        } else if let url = list.fileURLValue {
+            urls.append(url)
+        }
+        WorkspaceRegistry.open(urls)
     }
 
     @objc private func handleURLEvent(_ event: NSAppleEventDescriptor, withReplyEvent reply: NSAppleEventDescriptor) {
@@ -89,36 +107,117 @@ enum InverseSearch {
     }
 }
 
-/// All open project windows, for inverse search and quit confirmation.
+/// All open project windows, and the rules for which window a file or folder opens in.
 enum WorkspaceRegistry {
     private static var workspaces: [WeakWorkspace] = []
-    private static var pending: (URL, Int)?
+    private enum Request {
+        case folder(URL)
+        case file(URL, line: Int?)
+        case files([URL])
+        case reveal(URL, line: Int)
+    }
+    private static var pending: [Request] = []
+
+    /// Set by the first window; opens a new workspace window (SwiftUI's `openWindow`).
+    static var openNewWindow: (() -> Void)?
 
     static var all: [Workspace] { workspaces.compactMap(\.value) }
 
     static func register(_ workspace: Workspace) {
         workspaces.removeAll { $0.value == nil }
         workspaces.append(WeakWorkspace(value: workspace))
-        if let (file, line) = pending {
-            pending = nil
-            DispatchQueue.main.async { reveal(file: file, line: line) }
+        // A window created for a queued request takes the next one.
+        if !pending.isEmpty, workspace.rootURL == nil {
+            let request = pending.removeFirst()
+            DispatchQueue.main.async { perform(request, in: workspace) }
         }
     }
 
-    static func reveal(file: URL, line: Int) {
-        let path = file.canonicalPath
-        let candidates = all
-        guard !candidates.isEmpty else {
-            pending = (file, line)   // the window is still being created
+    /// Opens a folder as a project or a file for editing, in the right window:
+    /// a window that already has it (or its project) → that window; otherwise the requesting
+    /// window if it's empty, any empty window, or a new window.
+    static func open(_ url: URL, line: Int? = nil, from requester: Workspace? = nil) {
+        let isFolder = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+        let request: Request = isFolder ? .folder(url) : .file(url, line: line)
+        if !isFolder, let owner = all.first(where: { $0.owns(url) }) {
+            owner.open(url, line: line)
+            bringForward(owner)
             return
         }
-        let target = candidates.first { ws in ws.rootURL.map { path.hasPrefix($0.canonicalPath + "/") } ?? false }
-            ?? candidates.first { $0.rootURL == nil }
-            ?? candidates.first { $0.window?.isKeyWindow == true }
-            ?? candidates[0]
-        if target.rootURL == nil { target.openFolder(MainFileDetector.projectFolder(containing: file)) }
-        target.open(file, line: line)
-        target.window?.makeKeyAndOrderFront(nil)
+        if isFolder, let existing = all.first(where: { $0.rootURL?.isSameFile(as: url) == true && !$0.isSingleFileMode }) {
+            bringForward(existing)
+            return
+        }
+        if let empty = [requester].compactMap({ $0 }).first(where: { $0.rootURL == nil }) ?? all.first(where: { $0.rootURL == nil }) {
+            perform(request, in: empty)
+            return
+        }
+        queueInNewWindow(request)
+    }
+
+    /// Opens several items at once (Finder, Dock, Open panel). Folders open as projects; files that
+    /// no window owns open together in one window.
+    static func open(_ urls: [URL], from requester: Workspace? = nil) {
+        var loose: [URL] = []
+        for url in urls {
+            let isFolder = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+            if isFolder || all.contains(where: { $0.owns(url) }) {
+                open(url, from: requester)
+            } else {
+                loose.append(url)
+            }
+        }
+        guard !loose.isEmpty else { return }
+        if loose.count == 1 { open(loose[0], from: requester); return }
+        if let empty = [requester].compactMap({ $0 }).first(where: { $0.rootURL == nil }) ?? all.first(where: { $0.rootURL == nil }) {
+            perform(.files(loose), in: empty)
+        } else {
+            queueInNewWindow(.files(loose))
+        }
+    }
+
+    /// Inverse search from Skim: prefer the project containing the file.
+    static func reveal(file: URL, line: Int) {
+        if let owner = all.first(where: { $0.owns(file) }) {
+            owner.open(file, line: line)
+            bringForward(owner)
+            return
+        }
+        if let empty = all.first(where: { $0.rootURL == nil }) {
+            perform(.reveal(file, line: line), in: empty)
+            return
+        }
+        queueInNewWindow(.reveal(file, line: line))
+    }
+
+    private static func perform(_ request: Request, in workspace: Workspace) {
+        switch request {
+        case .folder(let url):
+            workspace.openFolder(url)
+        case .file(let url, let line):
+            workspace.openFile(url, line: line)
+        case .files(let urls):
+            guard let first = urls.first else { return }
+            workspace.openFile(first)
+            for url in urls.dropFirst() { workspace.open(url) }
+            workspace.open(first)
+        case .reveal(let url, let line):
+            workspace.openFolder(MainFileDetector.projectFolder(containing: url))
+            workspace.open(url, line: line)
+        }
+        bringForward(workspace)
+    }
+
+    private static func queueInNewWindow(_ request: Request) {
+        pending.append(request)
+        if let openNewWindow {
+            openNewWindow()
+        }
+        // Otherwise the app is still launching; its first window will pick the request up.
+    }
+
+    private static func bringForward(_ workspace: Workspace) {
+        workspace.window?.makeKeyAndOrderFront(nil)
         NSApp.activate()
     }
 
