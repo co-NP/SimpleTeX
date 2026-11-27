@@ -1,0 +1,81 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Build & test (${{ matrix.name }})
+    runs-on: ${{ matrix.runner }}
+    # The Xcode 27 image is a GitHub preview; don't let it block merges.
+    continue-on-error: ${{ matrix.experimental }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Xcode 26
+            runner: macos-26
+            experimental: false
+          - name: Xcode 27 preview
+            runner: xcode-27
+            experimental: true
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+          sw_vers
+
+      - name: Cache Swift packages
+        uses: actions/cache@v6
+        with:
+          path: build/DerivedData/SourcePackages
+          key: spm-${{ matrix.runner }}-${{ hashFiles('SimpleTeX.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+          restore-keys: spm-${{ matrix.runner }}-
+
+      # SwiftTerm ships a build-tool plugin; CI can't click "Trust & Enable", so skip validation.
+      # Tests that need a TeX installation (package scanning, math rendering) skip themselves here.
+      - name: Build and test
+        run: |
+          mkdir -p build
+          set +e
+          xcodebuild test \
+            -project SimpleTeX.xcodeproj \
+            -scheme SimpleTeX \
+            -destination 'platform=macOS' \
+            -derivedDataPath build/DerivedData \
+            -resultBundlePath build/TestResults.xcresult \
+            -skipPackagePluginValidation \
+            -skipMacroValidation \
+            CODE_SIGN_IDENTITY=- \
+            > build/xcodebuild.log 2>&1
+          status=$?
+          set -e
+          # Show compiler diagnostics and test results; the full log is uploaded on failure.
+          grep -E '(error|warning):|✔|✘|↳|\*\* (BUILD|TEST)' build/xcodebuild.log | grep -v '/SourcePackages/' || true
+          if [ "$status" -ne 0 ]; then tail -n 60 build/xcodebuild.log; fi
+          exit "$status"
+
+      - name: Upload test results
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-results-${{ matrix.runner }}
+          path: |
+            build/TestResults.xcresult
+            build/xcodebuild.log
+          retention-days: 7
