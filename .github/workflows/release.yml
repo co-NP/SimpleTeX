@@ -1,0 +1,107 @@
+name: Release
+
+# Push a tag like v0.2.0 (or v0.2.0-beta.1 for a pre-release) to build and publish the app.
+on:
+  push:
+    tags: ["v*"]
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write   # create the GitHub Release
+
+jobs:
+  release:
+    name: Build & publish
+    runs-on: macos-26
+    timeout-minutes: 40
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Work out the version
+        id: version
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          version="${tag#v}"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::Tag '$tag' isn't a version like v1.2.3 or v1.2.3-beta.1"
+            exit 1
+          fi
+          # CFBundleShortVersionString must be numeric; the pre-release suffix only goes in the file name.
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "marketing=${version%%-*}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$([[ "$version" == *-* ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          xcodebuild -version
+
+      - name: Cache Swift packages
+        uses: actions/cache@v6
+        with:
+          path: build/DerivedData/SourcePackages
+          key: spm-release-${{ hashFiles('SimpleTeX.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+          restore-keys: spm-release-
+
+      - name: Test
+        run: |
+          mkdir -p build
+          set +e
+          xcodebuild test -project SimpleTeX.xcodeproj -scheme SimpleTeX -destination 'platform=macOS' \
+            -derivedDataPath build/DerivedData -skipPackagePluginValidation -skipMacroValidation \
+            CODE_SIGN_IDENTITY=- > build/test.log 2>&1
+          status=$?
+          set -e
+          grep -E '(error|warning):|✘|Test run with|\*\* TEST' build/test.log | grep -v '/SourcePackages/' || true
+          if [ "$status" -ne 0 ]; then tail -n 60 build/test.log; fi
+          exit "$status"
+
+      - name: Build Release (universal)
+        run: |
+          set -o pipefail
+          mkdir -p build
+          xcodebuild build -project SimpleTeX.xcodeproj -scheme SimpleTeX -configuration Release \
+            -destination 'generic/platform=macOS' -derivedDataPath build/DerivedData \
+            -skipPackagePluginValidation -skipMacroValidation \
+            CODE_SIGN_IDENTITY=- \
+            MARKETING_VERSION='${{ steps.version.outputs.marketing }}' \
+            CURRENT_PROJECT_VERSION='${{ github.run_number }}' \
+            > build/release.log 2>&1 || { tail -n 80 build/release.log; exit 1; }
+          grep -E '(error|warning):' build/release.log | grep -v '/SourcePackages/' || true
+
+      - name: Verify and package
+        id: package
+        run: |
+          app=build/DerivedData/Build/Products/Release/SimpleTeX.app
+          codesign --verify --deep --strict "$app"
+          lipo -archs "$app/Contents/MacOS/SimpleTeX"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" -c "Print :CFBundleVersion" "$app/Contents/Info.plist"
+          mkdir -p dist
+          zip="dist/SimpleTeX-${{ steps.version.outputs.version }}.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$zip"
+          (cd dist && shasum -a 256 "$(basename "$zip")" > "$(basename "$zip").sha256")
+          cat dist/*.sha256
+          echo "zip=$zip" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<'EOF'
+          **Install:** unzip, move `SimpleTeX.app` to Applications. This build is ad-hoc signed (not notarized):
+          the first time, right-click the app and choose **Open**, or run
+          `xattr -dr com.apple.quarantine /Applications/SimpleTeX.app`.
+
+          Requires macOS 15 or later and a TeX distribution (MacTeX, or TeX Live via Homebrew). Skim is used for PDF viewing.
+          EOF
+          flags=(--title "SimpleTeX ${{ steps.version.outputs.version }}" --notes-file notes.md --generate-notes --verify-tag)
+          if [ "${{ steps.version.outputs.prerelease }}" = "true" ]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" "${{ steps.package.outputs.zip }}" "${{ steps.package.outputs.zip }}.sha256" "${flags[@]}"
+
+      - name: Upload logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-logs
+          path: build/*.log
+          retention-days: 7
