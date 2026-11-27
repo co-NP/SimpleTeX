@@ -114,20 +114,36 @@ struct EditorArea: View {
     }
 }
 
+/// Tab strip drawn in the editor theme's colors, so it reads as part of the editor rather than the title bar.
 struct TabBar: View {
     @Environment(Workspace.self) private var workspace
+    @Environment(\.colorScheme) private var colorScheme   // re-render when light/dark changes
 
     var body: some View {
+        let theme = EditorSettings.shared.current
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 0) {
                 ForEach(workspace.documents) { doc in
-                    TabItem(document: doc, isActive: doc.id == workspace.activeDocumentID)
-                    Divider()
+                    TabItem(document: doc, isActive: doc.id == workspace.activeDocumentID, theme: theme)
+                    Rectangle()
+                        .fill(Color(nsColor: theme.color(theme.gutterForeground)).opacity(0.25))
+                        .frame(width: 1)
                 }
             }
         }
         .frame(height: 30)
-        .background(.bar)
+        // A shade off the editor background, so the active tab (editor background) stands out.
+        .background {
+            ZStack {
+                Color(nsColor: theme.color(theme.background))
+                Color(nsColor: theme.color(theme.currentLine))
+                Color.black.opacity(theme.isDark ? 0.12 : 0.03)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(Color(nsColor: theme.color(theme.gutterForeground)).opacity(0.25)).frame(height: 1)
+        }
+        .clipped()
     }
 }
 
@@ -135,29 +151,36 @@ private struct TabItem: View {
     @Environment(Workspace.self) private var workspace
     let document: EditorDocument
     let isActive: Bool
+    let theme: Theme
     @State private var isHovering = false
 
     var body: some View {
         HStack(spacing: 6) {
             Text(document.name)
                 .font(.ui(12))
-                .foregroundStyle(isActive ? .primary : .secondary)
+                .foregroundStyle(Color(nsColor: theme.color(isActive ? theme.foreground : theme.gutterForeground)))
             ZStack {
                 if isHovering || !document.isDirty {
                     Button { workspace.close(document) } label: {
                         Image(systemName: "xmark").font(.ui(9, weight: .bold))
                     }
                     .buttonStyle(.borderless)
+                    .foregroundStyle(Color(nsColor: theme.color(theme.gutterForeground)))
                     .opacity(isHovering || isActive ? 1 : 0)
                 } else {
-                    Circle().frame(width: 7, height: 7).foregroundStyle(.secondary)
+                    Circle().frame(width: 7, height: 7)
+                        .foregroundStyle(Color(nsColor: theme.color(theme.gutterForeground)))
                 }
             }
             .frame(width: 14)
         }
         .padding(.horizontal, 12)
         .frame(maxHeight: .infinity)
-        .background(isActive ? Color(nsColor: .controlBackgroundColor) : .clear)
+        // The active tab takes the editor background and opens into the text below it.
+        .background(isActive ? Color(nsColor: theme.color(theme.background)) : .clear)
+        .overlay(alignment: .bottom) {
+            if isActive { Rectangle().fill(Color(nsColor: theme.color(theme.background))).frame(height: 1) }
+        }
         .contentShape(Rectangle())
         .onTapGesture { workspace.activeDocumentID = document.id; document.editor.focus() }
         .onHover { isHovering = $0 }
