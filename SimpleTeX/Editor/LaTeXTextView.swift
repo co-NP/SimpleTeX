@@ -341,10 +341,94 @@ final class LaTeXTextView: NSTextView {
     override func menu(for event: NSEvent) -> NSMenu? {
         let menu = super.menu(for: event) ?? NSMenu()
         let index = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
-        guard let items = editor?.contextMenuItems(at: index), !items.isEmpty else { return menu }
+        var items = spellingItems(at: index)
+        if let editorItems = editor?.contextMenuItems(at: index), !editorItems.isEmpty {
+            if !items.isEmpty { items.append(.separator()) }
+            items += editorItems
+        }
+        guard !items.isEmpty else { return menu }
         for (offset, item) in items.enumerated() { menu.insertItem(item, at: offset) }
         menu.insertItem(.separator(), at: items.count)
         return menu
+    }
+
+    // MARK: - Spelling suggestions
+
+    /// The misspelled word at `index`, if it's marked.
+    func misspelledRange(at index: Int) -> NSRange? {
+        guard let storage = textStorage, storage.length > 0 else { return nil }
+        for i in [index, index - 1] where i >= 0 && i < storage.length {
+            var range = NSRange()
+            if storage.attribute(.texSpelling, at: i, longestEffectiveRange: &range,
+                                 in: NSRange(location: 0, length: storage.length)) != nil {
+                return range
+            }
+        }
+        return nil
+    }
+
+    private func spellingItems(at index: Int) -> [NSMenuItem] {
+        guard let range = misspelledRange(at: index) else { return [] }
+        let word = (string as NSString).substring(with: range)
+        let checker = NSSpellChecker.shared
+        let guesses = checker.guesses(forWordRange: range, in: string, language: checker.language(),
+                                      inSpellDocumentWithTag: spellCheckerDocumentTag) ?? []
+        var items: [NSMenuItem] = []
+        if guesses.isEmpty {
+            let none = NSMenuItem(title: "No Guesses Found", action: nil, keyEquivalent: "")
+            none.isEnabled = false
+            items.append(none)
+        }
+        for guess in guesses.prefix(6) {
+            let item = NSMenuItem(title: guess, action: #selector(replaceMisspelling(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = SpellingFix(range: range, word: word, replacement: guess)
+            items.append(item)
+        }
+        items.append(.separator())
+        let learn = NSMenuItem(title: "Learn Spelling", action: #selector(learnMisspelling(_:)), keyEquivalent: "")
+        learn.target = self
+        learn.representedObject = SpellingFix(range: range, word: word, replacement: word)
+        let ignore = NSMenuItem(title: "Ignore Spelling", action: #selector(ignoreMisspelling(_:)), keyEquivalent: "")
+        ignore.target = self
+        ignore.representedObject = SpellingFix(range: range, word: word, replacement: word)
+        items += [learn, ignore]
+        return items
+    }
+
+    private final class SpellingFix: NSObject {
+        let range: NSRange, word: String, replacement: String
+        init(range: NSRange, word: String, replacement: String) {
+            self.range = range; self.word = word; self.replacement = replacement
+        }
+    }
+
+    @objc private func replaceMisspelling(_ sender: NSMenuItem) {
+        guard let fix = sender.representedObject as? SpellingFix, NSMaxRange(fix.range) <= (string as NSString).length,
+              (string as NSString).substring(with: fix.range) == fix.word else { return }
+        insertText(fix.replacement, replacementRange: fix.range)
+    }
+
+    @objc private func learnMisspelling(_ sender: NSMenuItem) {
+        guard let fix = sender.representedObject as? SpellingFix else { return }
+        NSSpellChecker.shared.learnWord(fix.word)
+        unmarkSpelling(of: fix.word)
+    }
+
+    @objc private func ignoreMisspelling(_ sender: NSMenuItem) {
+        guard let fix = sender.representedObject as? SpellingFix else { return }
+        NSSpellChecker.shared.ignoreWord(fix.word, inSpellDocumentWithTag: spellCheckerDocumentTag)
+        unmarkSpelling(of: fix.word)
+    }
+
+    /// Removes the marks from every occurrence of `word` right away (the checker agrees on its next pass).
+    private func unmarkSpelling(of word: String) {
+        guard let storage = textStorage, storage.length > 0 else { return }
+        let ns = string as NSString
+        storage.enumerateAttribute(.texSpelling, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            if value != nil, ns.substring(with: range) == word { storage.removeAttribute(.texSpelling, range: range) }
+        }
+        needsDisplay = true
     }
 
     override func resignFirstResponder() -> Bool {
@@ -419,6 +503,8 @@ final class LaTeXTextView: NSTextView {
         guard let editor else { return }
         let theme = editor.theme
 
+        drawSquiggles(in: dirtyRect, theme: theme)
+
         // Vim block cursor
         if drawsBlockCursor, selectedRange().length == 0, let caret = caretRect(at: selectedRange().location) {
             let width = editor.characterWidth
@@ -451,6 +537,52 @@ final class LaTeXTextView: NSTextView {
                 rect.fill()
             }
         }
+    }
+
+    /// Wavy underlines for spelling (`.texSpelling`) and command/reference problems (`.texIssue`).
+    private func drawSquiggles(in dirtyRect: NSRect, theme: Theme) {
+        guard let storage = textStorage, storage.length > 0 else { return }
+        // Characters roughly covering the dirty rect.
+        let start = characterIndexForInsertion(at: NSPoint(x: bounds.minX, y: dirtyRect.minY))
+        let end = characterIndexForInsertion(at: NSPoint(x: bounds.maxX, y: dirtyRect.maxY))
+        let ns = string as NSString
+        let lineStart = ns.lineRange(for: NSRange(location: min(start, ns.length), length: 0)).location
+        let lineEnd = NSMaxRange(ns.lineRange(for: NSRange(location: min(end, max(ns.length - 1, 0)), length: 0)))
+        let visible = NSRange(location: lineStart, length: max(0, min(lineEnd, ns.length) - lineStart))
+        guard visible.length > 0 else { return }
+
+        let spellingColor = theme.color(theme.error)
+        storage.enumerateAttributes(in: visible) { attributes, range, _ in
+            var color: NSColor?
+            if let issue = attributes[.texIssue] as? NSColor { color = issue }
+            else if attributes[.texSpelling] != nil { color = spellingColor }
+            guard let color else { return }
+            for rect in rects(for: range) where rect.intersects(dirtyRect.insetBy(dx: 0, dy: -4)) {
+                Self.wave(under: rect, color: color)
+            }
+        }
+    }
+
+    private static func wave(under rect: NSRect, color: NSColor) {
+        let amplitude: CGFloat = 1.3
+        let wavelength: CGFloat = 4
+        let baseY = rect.maxY - amplitude + 0.3   // flipped: just under the baseline, through descenders
+        let path = NSBezierPath()
+        path.lineWidth = 1.1
+        path.lineCapStyle = .round
+        var x = rect.minX
+        path.move(to: NSPoint(x: x, y: baseY))
+        var up = true
+        while x < rect.maxX {
+            let next = min(x + wavelength / 2, rect.maxX)
+            path.curve(to: NSPoint(x: next, y: baseY),
+                       controlPoint1: NSPoint(x: x + wavelength / 4, y: baseY + (up ? -amplitude : amplitude) * 1.4),
+                       controlPoint2: NSPoint(x: next - wavelength / 4, y: baseY + (up ? -amplitude : amplitude) * 1.4))
+            up.toggle()
+            x = next
+        }
+        color.withAlphaComponent(0.9).setStroke()
+        path.stroke()
     }
 
     /// Rectangles (in view coordinates) covering `range`.

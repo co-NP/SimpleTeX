@@ -1,0 +1,34 @@
+\documentclass[11pt]{article}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{graphicx}
+\usepackage[hidelinks]{hyperref}
+
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\norm}[1]{\left\lVert #1 \right\rVert}
+\DeclareMathOperator{\tr}{tr}
+\newtheorem{theorem}{Theorem}[section]
+
+\title{Notes on the Heat Kernel}
+\author{A.~Student}
+
+\begin{document}
+\maketitle
+
+\section{Introduction}\label{sec:intro}
+The heat equation $\partial_t u = \Delta u$ on $\R^n$ is the model
+example of a parabolic equation~\cite{evans2010}. Its fundamental
+solution, the \emph{heat kernel}, is given in Theorem~\ref{thm:kernel}.
+
+\begin{theorem}\label{thm:kernel}
+  For $t > 0$ and $x \in \R^n$,
+  \begin{equation}\label{eq:kernel}
+    K_t(x) = \frac{1}{(4\pi t)^{n/2}} \exp\!\left(-\frac{\norm{x}^2}{4t}\right),
+  \end{equation}
+  and $\int_{\R^n} K_t(x)\,dx = 1$.
+\end{theorem}
+
+\input{sections/estimates}
+
+\bibliographystyle{plain}
+\bibliography{refs}
+\end{document}

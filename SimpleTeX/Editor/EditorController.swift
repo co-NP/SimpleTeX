@@ -88,6 +88,15 @@ final class EditorController: NSObject {
                            name: EditorSettings.didChange, object: nil)
     }
 
+    /// AppKit doesn't retain a text view's delegates; detach so late callbacks (e.g. background spell
+    /// checking after a tab closes) can't reach a freed controller.
+    isolated deinit {
+        textView.delegate = nil
+        textView.textStorage?.delegate = nil
+        textView.editor = nil
+        NotificationCenter.default.removeObserver(self)
+    }
+
     private static func makeTextView() -> (NSScrollView, LaTeXTextView) {
         let scrollView = NSScrollView()
         scrollView.hasVerticalScroller = true
@@ -142,8 +151,10 @@ final class EditorController: NSObject {
         textView.insertionPointColor = theme.color(theme.cursor)
         textView.selectedTextAttributes = [.backgroundColor: theme.color(theme.selection)]
         textView.typingAttributes = [.font: highlighter.font, .foregroundColor: theme.color(theme.foreground),
+                                     // (no .texSpelling: new text is unmarked until the spell checker sees it)
                                      .paragraphStyle: highlighter.paragraphStyle(indentColumns: 0)]
         textView.isContinuousSpellCheckingEnabled = settings.spellCheck
+        if !settings.spellCheck { clearSpellingMarks() }
         textView.highlightsCurrentLine = settings.highlightCurrentLine
         textView.pageGuideColumn = settings.showPageGuide && settings.wrapMode != .window ? settings.wrapColumn : nil
         scrollView.backgroundColor = theme.color(theme.background)
@@ -426,11 +437,33 @@ extension EditorController: NSTextViewDelegate {
     func textView(_ view: NSTextView, didCheckTextIn range: NSRange, types checkingTypes: NSTextCheckingTypes,
                   options: [NSSpellChecker.OptionKey: Any], results: [NSTextCheckingResult],
                   orthography: NSOrthography, wordCount: Int) -> [NSTextCheckingResult] {
-        guard isTeXFile else { return results.filter { $0.resultType != .spelling } }
         let string = view.string as NSString
-        return results.filter { result in
-            result.resultType != .spelling || SpellFilter.shouldCheck(result.range, in: string)
+        let misspelled = isTeXFile
+            ? results.filter { $0.resultType == .spelling && SpellFilter.shouldCheck($0.range, in: string) }.map(\.range)
+            : []
+        markSpelling(misspelled, checked: range)
+        // Spelling is drawn by LaTeXTextView as a wavy line, so AppKit doesn't get those results.
+        return results.filter { $0.resultType != .spelling }
+    }
+
+    /// Replaces the spelling marks inside `checked` with `ranges`.
+    func markSpelling(_ ranges: [NSRange], checked: NSRange) {
+        guard let storage = textView.textStorage else { return }
+        let all = NSRange(location: 0, length: storage.length)
+        let area = NSIntersectionRange(checked, all)
+        storage.beginEditing()
+        if area.length > 0 { storage.removeAttribute(.texSpelling, range: area) }
+        for r in ranges where NSMaxRange(r) <= storage.length && r.length > 0 {
+            storage.addAttribute(.texSpelling, value: true, range: r)
         }
+        storage.endEditing()
+        textView.needsDisplay = true
+    }
+
+    func clearSpellingMarks() {
+        guard let storage = textView.textStorage, storage.length > 0 else { return }
+        storage.removeAttribute(.texSpelling, range: NSRange(location: 0, length: storage.length))
+        textView.needsDisplay = true
     }
 }
 

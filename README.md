@@ -6,6 +6,14 @@ A minimal, native macOS LaTeX editor by **Shahid Hussain**.
 > conversation: I described what I wanted, tried each build, and asked for changes; Claude wrote the code,
 > tests, icon and GitHub workflows.
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-dark.png">
+    <img src="docs/screenshot-light.png" width="900"
+         alt="SimpleTeX editing a LaTeX project: project files and section outline in the sidebar, highlighted source in tabs, build status and word count in the status bar">
+  </picture>
+</p>
+
 Built with SwiftUI and an AppKit text view. Requires macOS 15+ and a TeX installation (MacTeX or TeX Live via
 Homebrew); Skim is used for PDF viewing. Building from source needs Xcode 26 or later.
 
@@ -126,6 +134,11 @@ Settings → Open Themes Folder. Copy `Example.json.sample` to `MyTheme.json`, e
 
 `Design/make_icon.swift` renders `Design/AppIcon-1024.png` (TeX wordmark set in Latin Modern, from TeX Live).
 Regenerate the sizes in `SimpleTeX/Assets.xcassets/AppIcon.appiconset` with `sips -z`.
+
+## Screenshots
+
+`Design/make_screenshots.sh` regenerates `docs/screenshot-*.png` from the real app window (debug build,
+sample project in `Design/screenshot-project`). Your preferences are restored afterwards.
 
 ## License
 

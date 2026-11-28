@@ -244,7 +244,7 @@ struct StatusBar: View {
                     .help("Word count for the whole document (texcount)")
             }
             Text(workspace.engine.displayName)
-            Menu(spellingLanguage) {
+            Menu {
                 ForEach(NSSpellChecker.shared.availableLanguages, id: \.self) { code in
                     Button(Locale.current.localizedString(forIdentifier: code) ?? code) {
                         NSSpellChecker.shared.automaticallyIdentifiesLanguages = false
@@ -252,10 +252,10 @@ struct StatusBar: View {
                         language = code
                     }
                 }
+            } label: {
+                Text(spellingLanguage)
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
+            .statusBarMenu()
             .help("Spelling language")
             Text("UTF-8")
         }
@@ -315,14 +315,26 @@ struct StatusBar: View {
                   systemImage: "doc.text")
                 .labelStyle(.titleAndIcon)
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
+        .statusBarMenu()
         .help("Main file — the document that gets compiled")
     }
 
     private var spellingLanguage: String {
         let code = language
         return Locale.current.localizedString(forIdentifier: code) ?? code
+    }
+}
+
+private extension View {
+    /// A menu that looks like the rest of the status bar text: a plain label in the status bar's
+    /// font (the borderless style draws through AppKit and ignores SwiftUI fonts).
+    func statusBarMenu() -> some View {
+        self
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .font(.ui(11))
+            .foregroundStyle(.secondary)
+            .fixedSize()
     }
 }

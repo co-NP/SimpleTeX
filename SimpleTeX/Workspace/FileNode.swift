@@ -85,6 +85,9 @@ enum RecentFolders {
         // Tests run inside the app; keep their temporary folders out of the user's list.
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil,
               ProcessInfo.processInfo.environment["XCTestBundlePath"] == nil else { return }
+        #if DEBUG
+        if ScreenshotMode.isRequested { return }
+        #endif
         var paths = UserDefaults.standard.stringArray(forKey: key) ?? []
         paths.removeAll { $0 == url.path }
         paths.insert(url.path, at: 0)

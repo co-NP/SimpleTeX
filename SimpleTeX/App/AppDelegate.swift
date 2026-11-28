@@ -15,6 +15,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         installURLHandler()
         EditorSettings.shared.applyAppAppearance()
         installZoomKeyMonitor()
+        #if DEBUG
+        ScreenshotMode.runIfRequested()
+        #endif
     }
 
     private var keyMonitor: Any?

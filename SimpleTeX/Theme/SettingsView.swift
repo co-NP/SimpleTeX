@@ -2,17 +2,22 @@ import SwiftUI
 
 struct SettingsView: View {
     var body: some View {
+        // Each tab has a fixed size, so changing a font size never resizes the window;
+        // content that doesn't fit scrolls.
         TabView {
             AppearanceSettings()
+                .frame(width: 540, height: 640)
                 .tabItem { Label("Appearance", systemImage: "paintpalette") }
             EditorLayoutSettings()
+                .frame(width: 540, height: 470)
                 .tabItem { Label("Editor", systemImage: "text.alignleft") }
             TypingSettings()
+                .frame(width: 540, height: 430)
                 .tabItem { Label("Typing", systemImage: "keyboard") }
             BuildSettings()
+                .frame(width: 540, height: 300)
                 .tabItem { Label("Build & Sync", systemImage: "hammer") }
         }
-        .frame(width: 520)
     }
 }
 
@@ -62,15 +67,39 @@ private struct AppearanceSettings: View {
                     LabeledContent("Size", value: "\(Int(settings.fontSize)) pt")
                 }
                 LabeledContent("Line spacing") {
-                    HStack {
+                    HStack(spacing: 6) {
+                        Button {
+                            settings.lineSpacing = max(1.0, ((settings.lineSpacing - 0.05) * 100).rounded() / 100)
+                        } label: {
+                            Image(systemName: "minus")
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(settings.lineSpacing <= 1.0)
+                        .help("Tighter")
                         Slider(value: $settings.lineSpacing, in: 1.0...2.0, step: 0.05)
-                        Text(String(format: "%.2f×", settings.lineSpacing)).monospacedDigit().frame(width: 48)
+                        Button {
+                            settings.lineSpacing = min(2.0, ((settings.lineSpacing + 0.05) * 100).rounded() / 100)
+                        } label: {
+                            Image(systemName: "plus")
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(settings.lineSpacing >= 2.0)
+                        .help("Looser")
+                        Text(String(format: "%.2f×", settings.lineSpacing)).monospacedDigit().frame(width: 48, alignment: .trailing)
                     }
                 }
             }
+
+            Section {
+                Picker("Interface text size", selection: $settings.interfaceTextSize) {
+                    ForEach(InterfaceTextSize.allCases) { Text($0.title).tag($0) }
+                }
+            } footer: {
+                Text("Sidebar, panels, status bar and popups. ⌥⌘+ / ⌥⌘- also change it; “System Default” follows macOS.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
         .formStyle(.grouped)
-        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -88,12 +117,16 @@ private struct ThemePreview: View {
           \\int_0^\\infty e^{-x^2}\\,dx = \\frac{\\sqrt{\\pi}}{2}
         \\end{equation}
         """
-        Text(AttributedString(highlighted(sample)))
-            .lineSpacing(2)
-            .padding(10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(nsColor: theme.color(theme.background)), in: RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.separator))
+        ScrollView([.vertical, .horizontal]) {
+            Text(AttributedString(highlighted(sample)))
+                .lineSpacing(2)
+                .fixedSize()
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(height: 150)
+        .background(Color(nsColor: theme.color(theme.background)), in: RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.separator))
     }
 
     private func highlighted(_ text: String) -> NSAttributedString {
@@ -143,7 +176,6 @@ private struct EditorLayoutSettings: View {
             }
         }
         .formStyle(.grouped)
-        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -186,7 +218,6 @@ private struct TypingSettings: View {
             }
         }
         .formStyle(.grouped)
-        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -214,7 +245,6 @@ private struct BuildSettings: View {
             }
         }
         .formStyle(.grouped)
-        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func configureSkim() {

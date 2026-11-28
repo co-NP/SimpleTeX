@@ -1,5 +1,12 @@
 import AppKit
 
+extension NSAttributedString.Key {
+    /// Color of a wavy underline for a command or reference problem (drawn by LaTeXTextView).
+    static let texIssue = NSAttributedString.Key("SimpleTeXIssue")
+    /// Marks a misspelled word (drawn as a wavy underline by LaTeXTextView).
+    static let texSpelling = NSAttributedString.Key("SimpleTeXSpelling")
+}
+
 /// What the highlighter knows about the project, for checking commands and references.
 struct HighlightContext {
     var checkCommands = false        // only once packages are scanned, and only in .tex files
@@ -56,7 +63,11 @@ struct LaTeXHighlighter {
         let target = string.paragraphRange(for: clamped)
         let text = storage.string
 
-        storage.setAttributes([.font: font, .foregroundColor: theme.color(theme.foreground)], range: target)
+        // Reset what the highlighter owns; spelling marks belong to the spell checker and stay.
+        for key: NSAttributedString.Key in [.foregroundColor, .underlineStyle, .underlineColor, .toolTip, .texIssue] {
+            storage.removeAttribute(key, range: target)
+        }
+        storage.addAttributes([.font: font, .foregroundColor: theme.color(theme.foreground)], range: target)
         applyWrapIndent(storage, string: string, in: target)
 
         for rule in Self.rules {
@@ -135,8 +146,7 @@ struct LaTeXHighlighter {
 
     private func mark(_ storage: NSTextStorage, _ range: NSRange, color: String, tip: String) {
         storage.addAttributes([
-            .underlineStyle: NSUnderlineStyle.single.rawValue | NSUnderlineStyle.patternDot.rawValue,
-            .underlineColor: theme.color(color),
+            .texIssue: theme.color(color),
             .toolTip: tip,
         ], range: range)
     }
