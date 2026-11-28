@@ -1,6 +1,16 @@
 # SimpleTeX
 
-A minimal native macOS LaTeX editor (SwiftUI shell + AppKit text view). Requires macOS 15+, Xcode 27, and a TeX installation (MacTeX or Homebrew). Skim is used for PDF viewing.
+A minimal, native macOS LaTeX editor by **Shahid Hussain**.
+
+> **Vibe coded with [Claude Code](https://claude.com/claude-code).** The app was written by Claude through
+> conversation: I described what I wanted, tried each build, and asked for changes; Claude wrote the code,
+> tests, icon and GitHub workflows.
+
+Built with SwiftUI and an AppKit text view. Requires macOS 15+ and a TeX installation (MacTeX or TeX Live via
+Homebrew); Skim is used for PDF viewing. Building from source needs Xcode 26 or later.
+
+**Download:** the latest build is on the [Releases](https://github.com/co-NP/SimpleTeX/releases/latest) page.
+It's ad-hoc signed, not notarized, so the first time right-click the app and choose **Open**.
 
 ## Build
 
