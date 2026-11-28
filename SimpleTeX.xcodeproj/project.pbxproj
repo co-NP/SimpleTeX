@@ -275,6 +275,7 @@
 				INFOPLIST_FILE = "SimpleTeX-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = SimpleTeX;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "© 2026 Shahid Hussain. MIT License.";
 				INFOPLIST_KEY_NSAppleEventsUsageDescription = "SimpleTeX asks Skim to show the PDF location that matches your cursor.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -302,6 +303,7 @@
 				INFOPLIST_FILE = "SimpleTeX-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = SimpleTeX;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "© 2026 Shahid Hussain. MIT License.";
 				INFOPLIST_KEY_NSAppleEventsUsageDescription = "SimpleTeX asks Skim to show the PDF location that matches your cursor.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",

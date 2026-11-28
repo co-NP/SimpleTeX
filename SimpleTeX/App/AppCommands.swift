@@ -9,6 +9,10 @@ struct AppCommands: Commands {
     private var editor: EditorController? { workspace?.activeDocument?.editor }
 
     var body: some Commands {
+        CommandGroup(replacing: .appInfo) {
+            Button("About SimpleTeX") { AboutPanel.show() }
+        }
+
         CommandGroup(after: .newItem) {
             Button("New File…") { workspace?.presentNewFilePanel() }
                 .keyboardShortcut("n", modifiers: [.command, .option])

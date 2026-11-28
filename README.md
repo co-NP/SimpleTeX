@@ -126,3 +126,7 @@ Settings → Open Themes Folder. Copy `Example.json.sample` to `MyTheme.json`, e
 
 `Design/make_icon.swift` renders `Design/AppIcon-1024.png` (TeX wordmark set in Latin Modern, from TeX Live).
 Regenerate the sizes in `SimpleTeX/Assets.xcassets/AppIcon.appiconset` with `sips -z`.
+
+## License
+
+MIT © 2026 Shahid Hussain — see [LICENSE](LICENSE).
